@@ -74,6 +74,17 @@ def patch_gradle():
     if not n_abi and not n_filters:
         raise RuntimeError("Android ABI declarations not found")
 
+    # Remove the separate 32-bit artifact mapping too; ABI filters alone do not
+    # clean this downstream APK-copy map in upstream Gradle.
+    txt, n_arm_map = re.subn(
+        r',\s*"armeabi-v7a"\s+to\s*"[^"]+"',
+        "",
+        txt,
+        count=1,
+    )
+    if n_arm_map != 1:
+        raise RuntimeError("Expected the armeabi-v7a release artifact map entry exactly once")
+
     locale_re = re.compile(
         r'(resourceConfigurations\s*\+=\s*listOf\s*\()[\s\S]*?(\))',
         re.I,
