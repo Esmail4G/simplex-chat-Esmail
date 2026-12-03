@@ -318,12 +318,8 @@ def patch_settings_promotions():
         count=1,
     )
 
-    txt = re.sub(
-        r'\nval simplexTeamUri =\n[\s\S]*?\n\n@Composable\nfun SettingsLayout',
-        "\n@Composable\nfun SettingsLayout",
-        txt,
-        count=1,
-    )
+    # Keep simplexTeamUri/simplexNewsUri constants: other internal screens use them.
+    # The promotional entries are removed from Settings/Help UI above, not these shared link constants.
     txt, n_helpers = re.subn(
         r'\n@Composable fun (?:ContributeItem|RateAppItem|StarOnGithubItem)\([^\n]*\) \{[\s\S]*?^\}',
         "",
