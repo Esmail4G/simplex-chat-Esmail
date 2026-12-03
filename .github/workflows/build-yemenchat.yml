@@ -55,7 +55,7 @@ jobs:
           set -euo pipefail
           cd apps/multiplatform
           chmod +x gradlew
-          ./gradlew -Psimplex.assets.dir=../../assets :android:assembleFossRelease -x :common:cmakeBuild --stacktrace --no-daemon
+          ./gradlew -Psimplex.assets.dir=../../assets :android:assembleFossRelease --stacktrace --no-daemon
       - name: Align and sign with temporary runner key (or configured secrets)
         env:
           KS_B64: ${{ secrets.YEMENCHAT_KEYSTORE_BASE64 }}
