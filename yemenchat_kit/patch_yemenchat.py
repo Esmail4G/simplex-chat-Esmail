@@ -612,7 +612,7 @@ def patch_chatlist_banner_v12():
     txt = read(path)
     banner = re.compile(
         r'\n    \} else if \(chatModel\.bannerSlotFree\(ChatListBanner\.GetStake\)[\s\S]*?\n'
-        r'    \}\n(?=    itemsIndexed\(chats\))'
+        r'    \}\n(?=    itemsIndexed\(chats)'
     )
     txt, n = banner.subn("\n    }\n", txt, count=1)
     if n != 1:
