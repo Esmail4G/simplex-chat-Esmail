@@ -140,7 +140,7 @@ def patch_manifest_and_properties():
         line for line in lines
         if not line.startswith(("app.name=", "application_id", "compression.level="))
     ]
-    lines.extend(["app.name=" + APP_NAME, "compression.level=6"])
+    lines.extend(["app.name=" + APP_NAME, "compression.level=9"])
     write(prop_path, "\n".join(lines) + "\n")
 
 
@@ -505,15 +505,227 @@ def verify_source_strings():
     ))
 
 
+
+# YemenChat v1.2 strict UI and locale corrections. These functions deliberately fail
+# the build when a required upstream source anchor changes instead of silently skipping it.
+def patch_remove_old_footer_v12():
+    path = os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "App.kt")
+    txt = read(path)
+    pattern = re.compile(
+        r'(?m)^[ \t]*if\s*\([^\n]*\)\s*\{\s*\n'
+        r'[ \t]*Text\(\s*\n'
+        r'[ \t]*text\s*=\s*"' + re.escape(DEV_CREDIT) + r'",[\s\S]*?\n'
+        r'[ \t]*\)\s*\n[ \t]*\}'
+    )
+    txt, removed = pattern.subn("", txt)
+    if DEV_CREDIT in txt:
+        raise RuntimeError("Developer credit remains in App.kt; refusing the Bottom AppBar overlay")
+    if removed:
+        write(path, txt)
+    print("[v1.2] removed legacy Bottom AppBar footer blocks:", removed)
+
+
+def _add_credit_before_bottom_spacer(txt, signature, label):
+    start = txt.find(signature)
+    if start < 0:
+        raise RuntimeError("Missing " + label + " composable")
+    end = txt.find("SectionBottomSpacer()", start)
+    if end < 0:
+        raise RuntimeError("Missing scrollable bottom spacer in " + label)
+    if DEV_CREDIT not in txt[start:end]:
+        txt = txt[:end] + 'SectionTextFooter("' + DEV_CREDIT + '")\n    ' + txt[end:]
+    return txt
+
+
+def patch_settings_help_v12():
+    path = os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "usersettings", "SettingsView.kt")
+    txt = read(path)
+
+    network = re.compile(
+        r'^\s*SettingsActionItem\(painterResource\(MR\.images\.ic_wifi_tethering\),\s*'
+        r'stringResource\(MR\.strings\.network_and_servers\),\s*'
+        r'showCustomModal\s*\{\s*_,\s*close\s*->\s*NetworkAndServersView\(close\)\s*\},\s*disabled\s*=\s*stopped\)\s*\n',
+        re.M
+    )
+    txt, n_network = network.subn("", txt, count=1)
+    if n_network != 1:
+        raise RuntimeError("Expected exactly one Network & Servers settings item; found " + str(n_network))
+
+    # Remove the complete Help/Support contact panel, including chat@simplex.chat.
+    help_start = txt.find("fun HelpAndSupportView(")
+    if help_start < 0:
+        raise RuntimeError("HelpAndSupportView not found")
+    contact = re.compile(
+        r'\n    SectionDividerSpaced\(\)\n\n'
+        r'    SectionView\(stringResource\(MR\.strings\.settings_section_title_contact\)\) \{[\s\S]*?\n    \}'
+    )
+    before = txt[:help_start]
+    help_region = txt[help_start:]
+    help_region, n_contact = contact.subn("", help_region, count=1)
+    if n_contact != 1:
+        raise RuntimeError("Could not remove the Help/Support contact panel")
+    help_region = re.sub(r'\n    SectionDividerSpaced\(\)\n(?=    SectionBottomSpacer\(\))', "\n", help_region, count=1)
+    txt = before + help_region
+
+    help_end = txt.find("@Composable\nexpect fun AdvancedSettingsAppSection", help_start)
+    if help_end < 0:
+        raise RuntimeError("Could not isolate HelpAndSupportView for verification")
+    help_region = txt[help_start:help_end]
+    if any(term in help_region for term in ("chat@simplex.chat", "simplexNewsUri", "simplexTeamUri", "settings_section_title_contact", "settings_section_title_support_project")):
+        raise RuntimeError("An upstream email/contact/promotion remains in HelpAndSupportView")
+
+    txt = _add_credit_before_bottom_spacer(txt, "fun SettingsLayout(", "SettingsLayout")
+    txt = _add_credit_before_bottom_spacer(txt, "fun HelpAndSupportView(", "HelpAndSupportView")
+
+    txt = re.sub(r'^import .*NetworkAndServersView.*\n', "", txt, flags=re.M)
+    write(path, txt)
+    print("[v1.2] hid Network & Servers; removed Help email/promotions; added credits only to Settings and Help")
+
+
+def patch_version_v12():
+    path = os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "usersettings", "VersionInfoView.kt")
+    txt = read(path)
+    mq = re.compile(
+        r'\n          val simplexmqCommit = if \(info\.simplexmqCommit\.length >= 7\) '
+        r'info\.simplexmqCommit\.substring\(startIndex = 0, endIndex = 7\) else info\.simplexmqCommit\n'
+        r'          Text\(String\.format\(stringResource\(MR\.strings\.core_simplexmq_version\), '
+        r'info\.simplexmqVersion, simplexmqCommit\)\)'
+    )
+    txt, n_mq = mq.subn("", txt, count=1)
+    if n_mq != 1:
+        raise RuntimeError("Could not remove the simplexmq version line")
+    dev = re.compile(
+        r'    SectionDividerSpaced\(\)\n\n'
+        r'    AdvancedSettingsAppSection\(showSettingsModal, withAuth\)\n'
+    )
+    txt, n_dev = dev.subn("", txt, count=1)
+    if n_dev != 1:
+        raise RuntimeError("Could not remove the Developer tools section from VersionInfoView")
+    if "simplexmqCommit" in txt or "core_simplexmq_version" in txt or "AdvancedSettingsAppSection(" in txt:
+        raise RuntimeError("VersionInfoView still exposes simplexmq or Developer tools")
+    write(path, txt)
+    print("[v1.2] removed simplexmq and Developer tools from App Version")
+
+
+def patch_chatlist_banner_v12():
+    path = os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "chatlist", "ChatListView.kt")
+    txt = read(path)
+    banner = re.compile(
+        r'\n    \} else if \(chatModel\.bannerSlotFree\(ChatListBanner\.GetStake\)[\s\S]*?\n'
+        r'    \}\n(?=    itemsIndexed\(chats\))'
+    )
+    txt, n = banner.subn("\n    }\n", txt, count=1)
+    if n != 1:
+        raise RuntimeError("Could not remove the Wefunder/GetStake banner branch from ChatListView")
+    for line in (
+        "  val getStakeBannerTapped = remember { appPrefs.getStakeBannerTapped.state }\n",
+        "  val getStakeBannerDismissed = remember { appPrefs.getStakeBannerDismissed.state }\n",
+        "  val crowdfunding = crowdfundingAvailable()\n",
+    ):
+        txt = txt.replace(line, "", 1)
+    txt = re.sub(r'^import .*crowdfundingAvailable.*\n', "", txt, flags=re.M)
+    if any(term in txt for term in ("GetStakeBanner(", "bannerSlotFree(ChatListBanner.GetStake)", "crowdfundingAvailable()")):
+        raise RuntimeError("A GetStake/Wefunder banner call remains in ChatListView")
+    write(path, txt)
+
+    # Suppress the shared banner composable as a second guard for any future call site.
+    stake_path = os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "chatlist", "GetStakeBanner.kt")
+    stake = read(stake_path)
+    body = re.compile(r'(@Composable\s*\nfun GetStakeBanner\([^\n]*\)\s*\{\n)[\s\S]*?^\}', re.M)
+    stake, n = body.subn(r'\1  // Hidden in YemenChat v1.2: no crowdfunding banner.\n}', stake, count=1)
+    if n != 1 or "invest_banner_title" in stake or "invest_banner_subtitle" in stake:
+        raise RuntimeError("Could not fully suppress the Wefunder banner composable")
+    write(stake_path, stake)
+    print("[v1.2] removed Wefunder banner rendering and call site")
+
+
+def patch_service_channel_v12():
+    path = os.path.join(MP, "android", "src", "main", "java", "chat", "simplex", "app", "SimplexService.kt")
+    txt = read(path)
+    pattern = re.compile(r'const val NOTIFICATION_CHANNEL_NAME\s*=\s*"[^"]+"')
+    txt, n = pattern.subn('const val NOTIFICATION_CHANNEL_NAME = "خدمة يمن شات"', txt, count=1)
+    if n != 1:
+        raise RuntimeError("Could not set the foreground service notification channel name")
+    write(path, txt)
+    print("[v1.2] foreground service channel title set to خدمة يمن شات")
+
+
+def prune_non_ar_en_locales_v12():
+    root = os.path.join(MP, "common", "src", "commonMain", "moko-resources")
+    keep = {"base", "ar", "en"}
+    if not os.path.isdir(root):
+        raise RuntimeError("Moko resources folder not found")
+    removed = []
+    for name in os.listdir(root):
+        folder = os.path.join(root, name)
+        if os.path.isdir(folder) and os.path.isfile(os.path.join(folder, "strings.xml")) and name not in keep:
+            import shutil
+            shutil.rmtree(folder)
+            removed.append(name)
+    remaining = sorted(name for name in os.listdir(root)
+                       if os.path.isfile(os.path.join(root, name, "strings.xml")))
+    if not os.path.isfile(os.path.join(root, "base", "strings.xml")) or not os.path.isfile(os.path.join(root, "ar", "strings.xml")):
+        raise RuntimeError("English base and Arabic locale resources must remain")
+    if set(remaining) - keep:
+        raise RuntimeError("Non-Arabic/English translations remain: " + repr(remaining))
+    print("[v1.2] retained English base + Arabic; removed locales:", len(removed))
+
+
+def verify_yemenchat_v12():
+    settings_path = os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "usersettings", "SettingsView.kt")
+    settings = read(settings_path)
+    app = read(os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "App.kt"))
+    help_start = settings.find("fun HelpAndSupportView(")
+    help_end = settings.find("@Composable\nexpect fun AdvancedSettingsAppSection", help_start)
+    help = settings[help_start:help_end]
+    version = read(os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "usersettings", "VersionInfoView.kt"))
+    chat = read(os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "chatlist", "ChatListView.kt"))
+    stake = read(os.path.join(MP, "common", "src", "commonMain", "kotlin", "chat", "simplex", "common", "views", "chatlist", "GetStakeBanner.kt"))
+    service = read(os.path.join(MP, "android", "src", "main", "java", "chat", "simplex", "app", "SimplexService.kt"))
+    gradle = read(os.path.join(MP, "android", "build.gradle.kts"))
+    if "NetworkAndServersView" in settings or "network_and_servers" in settings:
+        raise RuntimeError("Network & Servers remains visible in Settings")
+    if settings.count(DEV_CREDIT) != 2 or DEV_CREDIT in app:
+        raise RuntimeError("Developer credit must be in Settings and Help only, never App.kt")
+    if any(x in help for x in ("chat@simplex.chat", "simplexNewsUri", "simplexTeamUri", "settings_section_title_contact")):
+        raise RuntimeError("Help/Support contains an upstream email or promo")
+    if any(x in version for x in ("simplexmqCommit", "core_simplexmq_version", "AdvancedSettingsAppSection(")):
+        raise RuntimeError("App Version still exposes simplexmq or Developer tools")
+    if any(x in chat for x in ("GetStakeBanner(", "bannerSlotFree(ChatListBanner.GetStake)", "crowdfundingAvailable()")):
+        raise RuntimeError("Wefunder banner call remains in chat UI")
+    if "invest_banner_title" in stake or "invest_banner_subtitle" in stake:
+        raise RuntimeError("Wefunder banner composable still includes promotional content")
+    if 'NOTIFICATION_CHANNEL_NAME = "خدمة يمن شات"' not in service:
+        raise RuntimeError("Foreground service channel is not named خدمة يمن شات")
+    if 'resourceConfigurations += listOf("ar", "en")' not in gradle and 'resourceConfigurations += listOf("en", "ar")' not in gradle:
+        raise RuntimeError("Android locale configuration is not ar/en only")
+    if "armeabi-v7a" in gradle or "x86_64" in gradle or "x86" in gradle:
+        raise RuntimeError("A non-arm64 ABI remains in Gradle")
+    if "jniLibs.useLegacyPackaging = true" not in gradle:
+        raise RuntimeError("Native .so compression is not enabled")
+    locales = os.path.join(MP, "common", "src", "commonMain", "moko-resources")
+    remain = [x for x in os.listdir(locales) if os.path.isfile(os.path.join(locales, x, "strings.xml"))]
+    if set(remain) - {"base", "ar", "en"}:
+        raise RuntimeError("Additional language resources remain: " + repr(remain))
+    print("[VERIFY] YemenChat v1.2: footer, Wefunder, settings, Help, Version, notification, locales, ABI and compression all checked")
+
+
+
 if __name__ == "__main__":
     patch_gradle()
     patch_manifest_and_properties()
     patch_strings()
     patch_kotlin_ui_strings()
     patch_about_logo()
-    patch_main_screen_footer()
+    patch_remove_old_footer_v12()
     patch_settings_promotions()
+    patch_settings_help_v12()
+    patch_version_v12()
+    patch_chatlist_banner_v12()
+    patch_service_channel_v12()
+    prune_non_ar_en_locales_v12()
     patch_webrtc_and_hardware_aec()
     patch_icons()
     verify_source_strings()
-    print("[DONE] YemenChat v1.1 patch complete:", APP_ID, DEV_CREDIT)
+    verify_yemenchat_v12()
+    print("[DONE] YemenChat v1.2 patch complete:", APP_ID, DEV_CREDIT)

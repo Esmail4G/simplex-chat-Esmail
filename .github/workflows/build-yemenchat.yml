@@ -88,13 +88,13 @@ jobs:
             keytool -genkeypair -noprompt -keystore /tmp/yemenchat.p12 -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias esmail4g_release -storepass "$PASS_STORE" -keypass "$PASS_KEY" -dname "CN=Esmail4G, OU=YemenChat, O=Esmail4G, L=AlHudaydah, C=YE"
           fi
           "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" out_apk/YemenChat-aligned.apk
-          "$BUILD_TOOLS/apksigner" sign --ks /tmp/yemenchat.p12 --ks-type PKCS12 --ks-key-alias esmail4g_release --ks-pass "pass:$PASS_STORE" --key-pass "pass:$PASS_KEY" --out out_apk/YemenChat-v1.1-arm64-esmail4g.apk out_apk/YemenChat-aligned.apk
-          "$BUILD_TOOLS/apksigner" verify --verbose out_apk/YemenChat-v1.1-arm64-esmail4g.apk
+          "$BUILD_TOOLS/apksigner" sign --ks /tmp/yemenchat.p12 --ks-type PKCS12 --ks-key-alias esmail4g_release --ks-pass "pass:$PASS_STORE" --key-pass "pass:$PASS_KEY" --out out_apk/YemenChat-v1.2-arm64-esmail4g.apk out_apk/YemenChat-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose out_apk/YemenChat-v1.2-arm64-esmail4g.apk
           rm -f out_apk/YemenChat-aligned.apk /tmp/yemenchat.p12
       - name: Verify APK branding, package, notification, ABI and size
         run: |
           set -euo pipefail
-          APK=out_apk/YemenChat-v1.1-arm64-esmail4g.apk
+          APK=out_apk/YemenChat-v1.2-arm64-esmail4g.apk
           BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)
           "$BUILD_TOOLS/aapt" dump badging "$APK" > out_apk/badging.txt
           grep -F "package: name='com.esmail4g.yemenchat'" out_apk/badging.txt
@@ -108,20 +108,36 @@ jobs:
             exit 1
           fi
           grep -q '^lib/arm64-v8a/' out_apk/native-libraries.txt
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              libs = [x for x in zf.infolist() if x.filename.startswith("lib/") and x.filename.endswith(".so")]
+              if not libs:
+                  raise SystemExit("No native .so libraries found")
+              bad_abi = [x.filename for x in libs if not x.filename.startswith("lib/arm64-v8a/")]
+              if bad_abi:
+                  raise SystemExit("Non-arm64 libraries remain: " + ", ".join(bad_abi))
+              uncompressed = [x.filename for x in libs if x.compress_type != zipfile.ZIP_DEFLATED]
+              if uncompressed:
+                  raise SystemExit("Native libraries are not compressed: " + ", ".join(uncompressed))
+              print(f"Verified {len(libs)} compressed arm64-v8a native libraries")
+          PY
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK"
           SIZE_BYTES=$(stat -c%s "$APK")
           SIZE_MB=$(awk -v bytes="$SIZE_BYTES" 'BEGIN { printf "%.2f", bytes / 1048576 }')
-          echo "YemenChat v1.1 APK size: ${SIZE_MB} MiB (${SIZE_BYTES} bytes)"
+          echo "YemenChat v1.2 APK size: ${SIZE_MB} MiB (${SIZE_BYTES} bytes)"
           {
-            echo "## YemenChat v1.1 verification"
+            echo "## YemenChat v1.2 verification"
             echo "- Package: `com.esmail4g.yemenchat`"
             echo "- Application label: `يمن شات`"
             echo "- Foreground notification title: `خدمة يمن شات`"
             echo "- Native ABI: `arm64-v8a` only"
+            echo "- Languages: Arabic and English only"
+            echo "- Native libraries: compressed"
             echo "- APK size: ${SIZE_MB} MiB (${SIZE_BYTES} bytes)"
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: YemenChat-v1.1-arm64-esmail4g
-          path: out_apk/YemenChat-v1.1-arm64-esmail4g.apk
+          name: YemenChat-v1.2-arm64-esmail4g
+          path: out_apk/YemenChat-v1.2-arm64-esmail4g.apk
           if-no-files-found: error
