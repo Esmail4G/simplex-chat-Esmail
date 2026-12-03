@@ -1,0 +1,87 @@
+name: Build YemenChat Signed APK (esmail4g)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, stable]
+    paths:
+      - 'yemenchat_kit/**'
+      - '.github/workflows/build-yemenchat.yml'
+jobs:
+  build-yemenchat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch latest official release
+        id: upstream
+        run: |
+          set -euo pipefail
+          JSON=$(curl -fsSL https://api.github.com/repos/simplex-chat/simplex-chat/releases/latest)
+          TAG=$(echo "$JSON" | jq -r '.tag_name')
+          APK_URL=$(echo "$JSON" | jq -r '.assets[] | select(.name | test("aarch64.*\\.apk$")) | .browser_download_url' | head -n1)
+          test -n "$APK_URL" && test "$APK_URL" != null
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          curl -fL "$APK_URL" -o /tmp/upstream.apk
+      - name: Sync matching upstream source
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/simplex-chat/simplex-chat.git || true
+          git fetch upstream "refs/tags/${{ steps.upstream.outputs.tag }}:refs/tags/${{ steps.upstream.outputs.tag }}" --depth=1
+          cp -a yemenchat_kit /tmp/yemenchat_kit
+          git checkout -f "refs/tags/${{ steps.upstream.outputs.tag }}"
+          rm -rf yemenchat_kit
+          cp -a /tmp/yemenchat_kit ./yemenchat_kit
+      - name: Extract arm64 native libraries
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/apk_unzip
+          unzip -qo /tmp/upstream.apk 'lib/arm64-v8a/*' -d /tmp/apk_unzip
+          mkdir -p apps/multiplatform/android/src/main/jniLibs/arm64-v8a
+          mkdir -p apps/multiplatform/common/src/commonMain/cpp/android/libs/arm64-v8a
+          cp /tmp/apk_unzip/lib/arm64-v8a/*.so apps/multiplatform/android/src/main/jniLibs/arm64-v8a/
+          cp /tmp/apk_unzip/lib/arm64-v8a/*.so apps/multiplatform/common/src/commonMain/cpp/android/libs/arm64-v8a/
+      - name: Set up Python and Pillow
+        run: python3 -m pip install --quiet pillow
+      - name: Apply YemenChat branding and About credit
+        run: python3 yemenchat_kit/patch_yemenchat.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build arm64 FOSS release
+        run: |
+          set -euo pipefail
+          cd apps/multiplatform
+          chmod +x gradlew
+          ./gradlew -Psimplex.assets.dir=../../assets :android:assembleFossRelease -x :common:cmakeBuild --stacktrace --no-daemon
+      - name: Align and sign with temporary runner key (or configured secrets)
+        env:
+          KS_B64: ${{ secrets.YEMENCHAT_KEYSTORE_BASE64 }}
+          KS_STORE_PASS: ${{ secrets.YEMENCHAT_STORE_PASSWORD }}
+          KS_KEY_PASS: ${{ secrets.YEMENCHAT_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)
+          RAW_APK=$(find apps/multiplatform/android/build/outputs/apk -type f -name '*.apk' | head -n1)
+          test -n "$RAW_APK"
+          mkdir -p out_apk
+          if [ -n "${KS_B64:-}" ] && [ -n "${KS_STORE_PASS:-}" ]; then
+            printf '%s' "$KS_B64" | base64 -d > /tmp/yemenchat.p12
+            PASS_STORE="$KS_STORE_PASS"
+            PASS_KEY="${KS_KEY_PASS:-$KS_STORE_PASS}"
+          else
+            PASS_STORE=$(openssl rand -hex 24)
+            PASS_KEY="$PASS_STORE"
+            keytool -genkeypair -noprompt -keystore /tmp/yemenchat.p12 -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias esmail4g_release -storepass "$PASS_STORE" -keypass "$PASS_KEY" -dname "CN=Esmail4G, OU=YemenChat, O=Esmail4G, L=AlHudaydah, C=YE"
+          fi
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" out_apk/YemenChat-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks /tmp/yemenchat.p12 --ks-type PKCS12 --ks-key-alias esmail4g_release --ks-pass "pass:$PASS_STORE" --key-pass "pass:$PASS_KEY" --out out_apk/YemenChat-v1.0-arm64-esmail4g.apk out_apk/YemenChat-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose out_apk/YemenChat-v1.0-arm64-esmail4g.apk
+          rm -f out_apk/YemenChat-aligned.apk /tmp/yemenchat.p12
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YemenChat-v1.0-arm64-esmail4g
+          path: out_apk/YemenChat-v1.0-arm64-esmail4g.apk
+          if-no-files-found: error
