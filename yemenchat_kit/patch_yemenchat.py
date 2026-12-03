@@ -663,7 +663,9 @@ def patch_service_channel_v12():
 
 def prune_non_ar_en_locales_v12():
     root = os.path.join(MP, "common", "src", "commonMain", "moko-resources")
-    keep = {"base", "ar", "en"}
+    # Upstream common/build.gradle.kts explicitly requires lv/strings.xml as a build-time check input.
+    # It is retained in source only; Android resourceConfigurations below packages ar/en only.
+    keep = {"base", "ar", "en", "lv"}
     if not os.path.isdir(root):
         raise RuntimeError("Moko resources folder not found")
     removed = []
@@ -679,7 +681,7 @@ def prune_non_ar_en_locales_v12():
         raise RuntimeError("English base and Arabic locale resources must remain")
     if set(remaining) - keep:
         raise RuntimeError("Non-Arabic/English translations remain: " + repr(remaining))
-    print("[v1.2] retained English base + Arabic; removed locales:", len(removed))
+    print("[v1.2] retained English base + Arabic (+ upstream lv validation file excluded from APK); removed locales:", len(removed))
 
 
 def verify_yemenchat_v12():
@@ -716,8 +718,8 @@ def verify_yemenchat_v12():
         raise RuntimeError("Native .so compression is not enabled")
     locales = os.path.join(MP, "common", "src", "commonMain", "moko-resources")
     remain = [x for x in os.listdir(locales) if os.path.isfile(os.path.join(locales, x, "strings.xml"))]
-    if set(remain) - {"base", "ar", "en"}:
-        raise RuntimeError("Additional language resources remain: " + repr(remain))
+    if set(remain) - {"base", "ar", "en", "lv"}:
+        raise RuntimeError("Unexpected language source resources remain: " + repr(remain))
     print("[VERIFY] YemenChat v1.2: footer, Wefunder, settings, Help, Version, notification, locales, ABI and compression all checked")
 
 
