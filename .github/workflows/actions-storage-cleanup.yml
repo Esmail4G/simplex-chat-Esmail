@@ -1,0 +1,73 @@
+name: Clean old GitHub Actions storage
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Keep only the newest run's artifacts per workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | [.id, (.workflow_run.workflow_id // "unknown"), (.workflow_run.id // "unknown"), .created_at] | @tsv' \
+            > /tmp/artifacts.tsv
+          python3 - <<'PY' > /tmp/delete-artifacts.txt
+          from pathlib import Path
+          rows = []
+          for line in Path("/tmp/artifacts.tsv").read_text().splitlines():
+              p = line.split("\t")
+              if len(p) == 4:
+                  rows.append(tuple(p))
+          latest = {}
+          for artifact_id, workflow_id, run_id, created_at in rows:
+              if workflow_id == "unknown" or run_id == "unknown":
+                  continue
+              old = latest.get(workflow_id)
+              if old is None or created_at > old[0]:
+                  latest[workflow_id] = (created_at, run_id)
+          for artifact_id, workflow_id, run_id, created_at in rows:
+              if workflow_id in latest and run_id != latest[workflow_id][1]:
+                  print(artifact_id)
+          PY
+          while IFS= read -r artifact_id; do
+            [ -n "$artifact_id" ] || continue
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$artifact_id" >/dev/null
+            echo "Deleted old artifact $artifact_id"
+          done < /tmp/delete-artifacts.txt
+
+      - name: Delete caches unused for at least 30 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh cache list --limit 1000 --json id,lastAccessedAt > /tmp/caches.json
+          python3 - <<'PY' > /tmp/delete-caches.txt
+          import json
+          from datetime import datetime, timedelta, timezone
+          with open("/tmp/caches.json", encoding="utf-8") as f:
+              caches = json.load(f)
+          cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+          for cache in caches:
+              value = cache.get("lastAccessedAt")
+              if not value:
+                  continue
+              last = datetime.fromisoformat(value.replace("Z", "+00:00"))
+              if last < cutoff:
+                  print(cache["id"])
+          PY
+          while IFS= read -r cache_id; do
+            [ -n "$cache_id" ] || continue
+            gh cache delete "$cache_id"
+            echo "Deleted stale cache $cache_id"
+          done < /tmp/delete-caches.txt
