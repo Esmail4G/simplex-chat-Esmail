@@ -146,6 +146,7 @@ jobs:
           path: out_apk/YemenChat-v1.2-arm64-esmail4g.apk
           if-no-files-found: error
 
+          retention-days: 3
       - name: Publish final YemenChat APK to GitHub Releases
         if: startsWith(github.ref, 'refs/tags/v')
         env:
