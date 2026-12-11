@@ -139,7 +139,7 @@ jobs:
           name: ${{ steps.names.outputs.core }}
           path: ~/Downloads/${{ env.CORE_PKG }}
           compression-level: 0
-          retention-days: 30
+          retention-days: 3
           if-no-files-found: error
 
       - name: Download core library
@@ -167,7 +167,7 @@ jobs:
           name: ${{ steps.names.outputs.backend }}
           path: ~/Downloads/${{ env.BACKEND_PKG }}
           compression-level: 0
-          retention-days: 30
+          retention-days: 3
           if-no-files-found: error
 
       - name: Download backend
@@ -211,7 +211,7 @@ jobs:
           name: ios-sim-app
           path: ${{ runner.temp }}/SimpleX.app.tar.gz
           compression-level: 0
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
       - name: Install AXe
@@ -342,7 +342,7 @@ jobs:
         with:
           name: ios-sim-claude-test
           path: ${{ runner.temp }}/claude-test
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: warn
 
       - name: Upload backend logs
