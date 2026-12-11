@@ -137,7 +137,7 @@ jobs:
           name: ${{ needs.plan.outputs.backend }}
           path: ~/backend/${{ env.BACKEND_PKG }}
           compression-level: 0
-          retention-days: 30
+          retention-days: 3
           if-no-files-found: error
 
   core:
@@ -177,7 +177,7 @@ jobs:
           name: ${{ needs.plan.outputs.core }}
           path: ~/core/${{ env.CORE_PKG }}
           compression-level: 0
-          retention-days: 30
+          retention-days: 3
           if-no-files-found: error
 
   app:
@@ -270,7 +270,7 @@ jobs:
           name: desktop-app
           path: ${{ runner.temp }}/desktop-app.tar.gz
           compression-level: 0
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: error
 
       - name: Run desktop tests
@@ -445,7 +445,7 @@ jobs:
             ${{ runner.temp }}/claude-transcript.jsonl.stderr
             ${{ runner.temp }}/claude-transcript.jsonl.guard.log
             ${{ runner.temp }}/claude-usage.json
-          retention-days: 7
+          retention-days: 3
           if-no-files-found: warn
 
       - name: Upload backend logs
